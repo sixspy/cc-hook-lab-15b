@@ -27,7 +27,42 @@ CREATE TABLE IF NOT EXISTS 事件 (
   优先级 TEXT NOT NULL DEFAULT '普通',
   状态 TEXT NOT NULL DEFAULT '待投',
   入队时 TEXT NOT NULL,
-  更新时 TEXT NOT NULL
+  更新时 TEXT NOT NULL,
+  指纹 TEXT NOT NULL DEFAULT '',
+  指纹算法 TEXT NOT NULL DEFAULT 'sha256:canonical-v1',
+  指纹角色 TEXT NOT NULL DEFAULT '历史行',
+  窗内 INTEGER NOT NULL DEFAULT 0,
+  窗起始时 TEXT NOT NULL DEFAULT '',
+  窗截止时 TEXT NOT NULL DEFAULT '',
+  主事件号 TEXT NOT NULL DEFAULT '',
+  折叠次数 INTEGER NOT NULL DEFAULT 1,
+  末次命中时 TEXT NOT NULL DEFAULT '',
+  去重文案 TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS 指纹窗 (
+  指纹 TEXT PRIMARY KEY,
+  事件号 TEXT NOT NULL UNIQUE,
+  端点键 TEXT NOT NULL DEFAULT '',
+  事件类型 TEXT NOT NULL DEFAULT '',
+  窗起始时 TEXT NOT NULL,
+  窗截止时 TEXT NOT NULL,
+  仍在窗 INTEGER NOT NULL DEFAULT 1,
+  命中次数 INTEGER NOT NULL DEFAULT 1,
+  首次入队时 TEXT NOT NULL,
+  末次入队时 TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS 指纹归档 (
+  归档号 INTEGER PRIMARY KEY AUTOINCREMENT,
+  指纹 TEXT NOT NULL,
+  事件号 TEXT NOT NULL,
+  端点键 TEXT NOT NULL DEFAULT '',
+  事件类型 TEXT NOT NULL DEFAULT '',
+  窗起始时 TEXT NOT NULL,
+  窗截止时 TEXT NOT NULL,
+  命中次数 INTEGER NOT NULL DEFAULT 1,
+  首次入队时 TEXT NOT NULL,
+  末次入队时 TEXT NOT NULL,
+  归档时 TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS 投递尝试 (
   尝试号 TEXT PRIMARY KEY,
@@ -75,9 +110,48 @@ def 此刻() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+事件补列 = {
+    "指纹": "TEXT NOT NULL DEFAULT ''",
+    "指纹算法": "TEXT NOT NULL DEFAULT 'sha256:canonical-v1'",
+    "指纹角色": "TEXT NOT NULL DEFAULT '历史行'",
+    "窗内": "INTEGER NOT NULL DEFAULT 0",
+    "窗起始时": "TEXT NOT NULL DEFAULT ''",
+    "窗截止时": "TEXT NOT NULL DEFAULT ''",
+    "主事件号": "TEXT NOT NULL DEFAULT ''",
+    "折叠次数": "INTEGER NOT NULL DEFAULT 1",
+    "末次命中时": "TEXT NOT NULL DEFAULT ''",
+    "去重文案": "TEXT NOT NULL DEFAULT ''",
+}
+
+
+def 迁移指纹结构(conn) -> None:
+    """给旧库补列；新库的 CREATE TABLE 已包含这些列。"""
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(事件)").fetchall()}
+    for name, ddl in 事件补列.items():
+        if name not in cols:
+            conn.execute(f"ALTER TABLE 事件 ADD COLUMN {name} {ddl}")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_事件_指纹 ON 事件(指纹)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_事件_指纹角色 ON 事件(指纹, 指纹角色)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_指纹归档_指纹 ON 指纹归档(指纹, 窗截止时)")
+
+    # 旧事件没有指纹时按同一入口规范补算，但只作历史行，不回填当前窗快照。
+    from app.services.指纹 import 计算指纹
+    rows = conn.execute(
+        "SELECT 事件号,事件类型,端点键,载荷摘要 FROM 事件 WHERE COALESCE(指纹,'')=''"
+    ).fetchall()
+    for row in rows:
+        fp = 计算指纹(dict(row))
+        conn.execute(
+            "UPDATE 事件 SET 指纹=?, 指纹角色=CASE WHEN 指纹角色='历史行' THEN '历史行' ELSE 指纹角色 END "
+            "WHERE 事件号=?",
+            (fp, row["事件号"]),
+        )
+
+
 def 初始化库() -> None:
     conn = 连接()
     conn.executescript(建表)
+    迁移指纹结构(conn)
     if conn.execute("SELECT COUNT(*) AS c FROM 用户").fetchone()["c"] == 0:
         conn.execute("INSERT INTO 用户(账号,密码哈希,角色) VALUES (?,?,?)", ("admin", "123456", "管理员"))
     if conn.execute("SELECT COUNT(*) AS c FROM 签名规").fetchone()["c"] == 0:
@@ -87,8 +161,12 @@ def 初始化库() -> None:
             "主链": "端点登记→事件入队→签名投递→失败重试与死信→投递账互证",
             "签名算法": "HMAC-SHA256",
             "超时秒": "5",
+            "指纹去重窗秒": "300",
         }.items():
             conn.execute("INSERT INTO 签名规(键,值) VALUES (?,?)", (k, v))
+    conn.execute(
+        "INSERT OR IGNORE INTO 签名规(键,值) VALUES ('指纹去重窗秒','300')"
+    )
     if conn.execute("SELECT COUNT(*) AS c FROM 投递端点").fetchone()["c"] == 0:
         for row in [
             ("ep-billing", "账单回调", "https://example.local/hooks/billing", "v1", 1, "账务"),

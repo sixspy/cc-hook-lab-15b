@@ -25,24 +25,58 @@
   <main class="主区">
     <header class="页头">
       <h1>事件详情</h1>
-      <p>Webhook 投递控制台 · 应用开发全栈 · 非工单客服</p>
+      <p>Webhook 投递控制台 · 单笔事件命运流水 · 入口指纹与投递回执分开阅读</p>
     </header>
 
 <section class="卷">
   <label>事件号</label><input id="事件号"/>
   <button class="按钮" type="button" id="查">查询</button>
+  <p class="消息" id="消息"></p>
+</section>
+<section class="卷" id="指纹卡" data-testid="detail-fp-card" hidden>
+  <h2>入口指纹 / 去重窗</h2>
+  <div class="指标">
+    <div class="卡"><small>指纹</small><b id="指纹">—</b></div>
+    <div class="卡"><small>折叠还是新行</small><b id="去重动作">—</b></div>
+    <div class="卡"><small>窗剩余</small><b id="窗剩余">—</b></div>
+    <div class="卡"><small>指纹角色</small><b id="指纹角色">—</b></div>
+  </div>
+  <p class="说明" id="去重文案"></p>
+  <p class="说明">规则：窗内折叠为一行；过窗可再入。这里的入口指纹不是投递流水中的 HMAC 签名摘要。</p>
+</section>
+<section class="卷">
   <pre id="出" class="说明"></pre>
 </section>
 
   </main>
 
 <script>
-document.getElementById('查').onclick = async () => {
+async function 查询() {
+  const 消息 = document.getElementById('消息');
+  const id = document.getElementById('事件号').value.trim();
+  消息.textContent = '';
+  if (!id) { 消息.textContent = '请输入事件号'; return; }
   try {
-    const id = document.getElementById('事件号').value;
-    document.getElementById('出').textContent = JSON.stringify(await 投递台.getJSON('/api/事件/'+encodeURIComponent(id)), null, 2);
-  } catch (e) { document.getElementById('出').textContent = e.message; }
-};
+    const r = await 投递台.getJSON('/api/事件/'+encodeURIComponent(id));
+    document.getElementById('出').textContent = JSON.stringify(r, null, 2);
+    document.getElementById('指纹卡').hidden = false;
+    document.getElementById('指纹').textContent = r.指纹 || '—';
+    document.getElementById('去重动作').textContent = r.去重动作 || r.指纹角色 || '—';
+    document.getElementById('窗剩余').textContent = r.仍在窗 ? (r.窗剩余秒 + ' 秒') : '过窗可再入 / 不在窗内';
+    document.getElementById('指纹角色').textContent = r.指纹角色 || '—';
+    document.getElementById('去重文案').textContent = r.去重文案 || '';
+  } catch (e) {
+    document.getElementById('指纹卡').hidden = true;
+    document.getElementById('出').textContent = '';
+    消息.textContent = e.message;
+  }
+}
+document.getElementById('查').onclick = 查询;
+const 参数号 = new URLSearchParams(location.search).get('事件号');
+if (参数号) {
+  document.getElementById('事件号').value = 参数号;
+  查询();
+}
 </script>
 
 </body>

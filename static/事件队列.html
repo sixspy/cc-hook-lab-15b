@@ -29,45 +29,101 @@
     </header>
 
 <section class="卷">
+  <p class="说明" data-testid="fp-rule"><strong>骨签：去重窗内相同指纹只留一行。</strong>相同指纹落在去重窗内<strong>窗内折叠为一行</strong>；<strong>过窗可再入</strong>，过窗后另起新行。指纹在入口计算，不是投递回执里的签名摘要。</p>
   <label>事件类型</label><input id="事件类型" placeholder="例如 invoice.paid"/>
   <label>端点键</label><input id="端点键" placeholder="ep-billing" value="ep-billing"/>
   <label>载荷摘要</label><input id="载荷摘要" placeholder="key=value"/>
   <label>优先级</label><select id="优先级"><option>紧急</option><option selected>普通</option><option>低</option></select>
+  <div class="卡" data-testid="fp-preview-card">
+    <small>入口指纹 / 窗剩余</small>
+    <b><code id="指纹预览">填写事件后在入口计算</code></b>
+    <span id="窗剩余预览" class="说明">窗剩余：—</span>
+    <p class="说明" id="指纹预览文案">连送两次同一事件，窗内只保留一张队列卡片。</p>
+  </div>
   <p class="消息" id="消息"></p>
   <button class="按钮" type="button" id="入队钮">入队（待投）</button>
   <button class="按钮 次" type="button" id="夹具钮">灌夹具样例</button>
 </section>
-<section class="卷"><div class="表绕"><table><thead><tr><th>事件号</th><th>事件类型</th><th>端点键</th><th>载荷摘要</th><th>状态</th></tr></thead><tbody id="表"></tbody></table></div></section>
+<section class="卷"><div class="表绕"><table data-testid="queue-table"><thead><tr><th>事件号</th><th>事件类型</th><th>端点键</th><th>载荷摘要</th><th>入口指纹</th><th>折叠/新行</th><th>窗剩余</th><th>状态</th></tr></thead><tbody id="表"></tbody></table></div></section>
 
   </main>
 
 <script>
+function 取入队体() {
+  return {
+    事件类型: document.getElementById('事件类型').value,
+    端点键: document.getElementById('端点键').value,
+    载荷摘要: document.getElementById('载荷摘要').value,
+    优先级: document.getElementById('优先级').value,
+  };
+}
+
+async function 预览指纹() {
+  try {
+    const p = await 投递台.postJSON('/api/指纹/预览', 取入队体());
+    document.getElementById('指纹预览').textContent = p.指纹 || '';
+    document.getElementById('窗剩余预览').textContent = '窗剩余：' + (p.仍在窗内 ? (p.窗剩余秒 + ' 秒') : '不在窗内 / 0 秒');
+    document.getElementById('指纹预览文案').textContent = p.去重文案 || '';
+  } catch (e) {
+    document.getElementById('指纹预览文案').textContent = e.message;
+  }
+}
+
+function 窗格(r) {
+  if (!r.指纹) return '—';
+  if (r.仍在窗) return '窗内 ' + 投递台.安全文本(r.窗剩余秒) + 's';
+  return '过窗可再入';
+}
+
 async function 刷表() {
   const rows = await 投递台.getJSON('/api/事件');
   const tb = document.getElementById('表'); tb.innerHTML='';
+  let 影子数 = 0;
   for (const r of rows) {
-    const tr = 投递台.行('<td>'+投递台.安全文本(r.事件号)+'</td><td>'+投递台.安全文本(r.事件类型)+'</td><td>'+投递台.安全文本(r.端点键)+'</td><td>'+投递台.安全文本(r.载荷摘要)+'</td><td></td>');
-    tr.children[4].appendChild(投递台.徽章(r.状态)); tb.appendChild(tr);
+    if (r.指纹角色 === '窗内影子') { 影子数 += 1; continue; }
+    const fp = r.指纹 ? '<code title="'+投递台.安全文本(r.指纹)+'">'+投递台.安全文本(String(r.指纹).slice(0, 14))+'…</code>' : '—';
+    const dedupe = 投递台.安全文本(r.去重文案 || r.去重动作 || '—');
+    const eid = encodeURIComponent(r.事件号 || '');
+    const tr = 投递台.行(
+      '<td><a href="/事件详情.html?事件号='+eid+'">'+投递台.安全文本(r.事件号)+'</a></td>' +
+      '<td>'+投递台.安全文本(r.事件类型)+'</td>' +
+      '<td>'+投递台.安全文本(r.端点键)+'</td>' +
+      '<td>'+投递台.安全文本(r.载荷摘要)+'</td>' +
+      '<td data-testid="row-fingerprint">'+fp+'</td>' +
+      '<td data-testid="row-dedupe">'+dedupe+'</td>' +
+      '<td data-testid="row-window">'+窗格(r)+'</td>' +
+      '<td></td>'
+    );
+    tr.dataset.fingerprint = r.指纹 || '';
+    tr.dataset.dedupeAction = r.去重动作 || r.指纹角色 || '';
+    tr.children[7].appendChild(投递台.徽章(r.状态));
+    tb.appendChild(tr);
   }
 }
 document.getElementById('入队钮').onclick = async () => {
   const 消息 = document.getElementById('消息');
   try {
-    await 投递台.postJSON('/api/事件/入队', {
-      事件类型: document.getElementById('事件类型').value,
-      端点键: document.getElementById('端点键').value,
-      载荷摘要: document.getElementById('载荷摘要').value,
-      优先级: document.getElementById('优先级').value,
-    });
-    消息.textContent = '已入队，状态待投';
+    const r = await 投递台.postJSON('/api/事件/入队', 取入队体());
+    消息.textContent = (r.去重文案 || '已入队，状态待投') + '；指纹 ' + (r.指纹 || '') + '；窗剩余 ' + (r.窗剩余秒 ?? '—') + ' 秒';
+    消息.dataset.action = r.去重动作 || '';
     await 刷表();
+    await 预览指纹();
   } catch (e) { 消息.textContent = e.message; }
 };
 document.getElementById('夹具钮').onclick = async () => {
   await 投递台.postJSON('/api/夹具入队/批量事件样例', {});
   await 刷表();
+  await 预览指纹();
 };
+let 预览计时;
+for (const id of ['事件类型','端点键','载荷摘要']) {
+  document.getElementById(id).addEventListener('input', () => {
+    clearTimeout(预览计时);
+    预览计时 = setTimeout(预览指纹, 200);
+  });
+}
 刷表();
+预览指纹();
 </script>
 
 </body>

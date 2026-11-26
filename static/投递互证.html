@@ -32,6 +32,11 @@
   <button class="按钮" type="button" id="跑">跑互证</button>
   <pre id="出" class="说明"></pre>
 </section>
+<section class="卷" data-testid="fp-reconcile">
+  <h2>指纹去重对账</h2>
+  <p class="说明" id="指纹总览">读取中…</p>
+  <div class="表绕"><table><thead><tr><th>事件号</th><th>指纹</th><th>指纹读法</th><th>主事件号</th><th>是否新事件</th><th>窗截止</th></tr></thead><tbody id="指纹表"></tbody></table></div>
+</section>
 <section class="卷"><div class="表绕"><table><thead><tr><th>批次号</th><th>时刻</th><th>事件总数</th><th>已投递</th><th>死信</th><th>待投</th><th>对齐</th><th>说明</th></tr></thead><tbody id="表"></tbody></table></div></section>
 
   </main>
@@ -44,11 +49,38 @@ async function 刷表() {
     tb.appendChild(投递台.行('<td>'+r.批次号+'</td><td>'+投递台.安全文本(r.时刻)+'</td><td>'+r.事件总数+'</td><td>'+r.已投递数+'</td><td>'+r.死信数+'</td><td>'+r.待投数+'</td><td>'+(r.是否对齐?'是':'否')+'</td><td>'+投递台.安全文本(r.说明)+'</td>'));
   }
 }
+function 刷指纹对账(fp) {
+  if (!fp) return;
+  document.getElementById('指纹总览').textContent =
+    (fp.窗内只留一行 ? '窗内相同指纹只留一行。' : '窗内发现影子行。') +
+    ' 影子 ' + (fp.影子行数 ?? 0) + ' 行；新事件 ' + (fp.新事件行数 ?? 0) +
+    ' 行；检出误读 ' + (fp.检出误标数 ?? 0) + ' 行。影子按折叠引用读，不能标成新事件。';
+  const tb = document.getElementById('指纹表'); tb.innerHTML = '';
+  for (const r of (fp.事件对账 || []).slice().reverse()) {
+    const tr = 投递台.行(
+      '<td><a href="/事件详情.html?事件号='+encodeURIComponent(r.事件号)+'">'+投递台.安全文本(r.事件号)+'</a></td>' +
+      '<td><code>'+投递台.安全文本(r.指纹)+'</code></td>' +
+      '<td data-testid="fp-role">'+投递台.安全文本(r.指纹角色)+'</td>' +
+      '<td>'+投递台.安全文本(r.主事件号 || '—')+'</td>' +
+      '<td>'+(r.是否新事件 ? '是' : '否（影子/旧代）')+'</td>' +
+      '<td>'+投递台.安全文本(r.窗截止时 || '—')+'</td>'
+    );
+    tr.dataset.fpRole = r.指纹角色 || '';
+    tb.appendChild(tr);
+  }
+}
+async function 刷指纹() {
+  const fp = await 投递台.getJSON('/api/指纹/对账?写库=0');
+  刷指纹对账(fp);
+}
 document.getElementById('跑').onclick = async () => {
-  document.getElementById('出').textContent = JSON.stringify(await 投递台.postJSON('/api/互证/跑',{}), null, 2);
+  const rep = await 投递台.postJSON('/api/互证/跑',{});
+  document.getElementById('出').textContent = JSON.stringify(rep, null, 2);
+  刷指纹对账(rep.指纹去重 || rep.指纹对账);
   await 刷表();
 };
 刷表();
+刷指纹();
 </script>
 
 </body>

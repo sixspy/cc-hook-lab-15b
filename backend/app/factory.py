@@ -4,7 +4,7 @@ from pathlib import Path
 from flask import Flask, jsonify, redirect, request, send_from_directory
 
 from app import seed
-from app.services import 会话, 入队, 投递, 死信, 重试, 互证, 端点, 夹具, 说明, 签名目录
+from app.services import 会话, 入队, 投递, 死信, 重试, 互证, 端点, 夹具, 说明, 签名目录, 指纹
 
 _STATIC = Path(__file__).resolve().parent / "static"
 
@@ -72,7 +72,18 @@ def create_app() -> Flask:
 
     @app.get("/api/事件")
     def api_事件():
-        return jsonify(签名目录.事件列表())
+        # 读 API 默认保留全行，便于对账/详情识别影子；队列页面按指纹角色折叠影子。
+        含影子 = request.args.get("含影子", "1") not in ("0", "false", "False")
+        return jsonify(签名目录.事件列表(含影子=含影子))
+
+    @app.post("/api/指纹/预览")
+    def api_指纹预览():
+        body = request.get_json(force=True, silent=True) or {}
+        return jsonify(指纹.预览(body))
+
+    @app.get("/api/指纹/对账")
+    def api_指纹对账():
+        return jsonify(互证.指纹对账(写库=request.args.get("写库", "1") not in ("0", "false", "False")))
 
     @app.get("/api/事件/<eid>")
     def api_事件一条(eid):

@@ -29,6 +29,7 @@
     </header>
 
 <section class="卷">
+  <p class="说明">这里的“签名摘要”是投递阶段的 HMAC 回执/请求签名；入口去重使用另一套入口指纹，不能把投递回执当成指纹。</p>
   <label>事件号</label><input id="事件号" placeholder="EVT-..."/>
   <label><input type="checkbox" id="强制失败"/> 强制失败（测死信）</label>
   <p class="消息" id="消息"></p>
